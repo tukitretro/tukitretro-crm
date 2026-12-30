@@ -1866,11 +1866,22 @@ loadData();
 <div id="invoiceModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.8);z-index:1000;overflow-y:auto">
   <div style="max-width:800px;margin:40px auto;background:#fff;border-radius:12px;overflow:hidden">
     <div style="background:#141414;padding:16px 20px;display:flex;justify-content:space-between;align-items:center">
-      <div style="color:#e8e8e8;font-weight:600;font-size:15px">Generar factura REBU</div>
+      <div style="color:#e8e8e8;font-weight:600;font-size:15px">Generar factura</div>
       <button onclick="closeInvoice()" style="background:none;border:none;color:#888;font-size:20px;cursor:pointer">✕</button>
     </div>
 
     <div id="inv-quickstep" style="padding:40px 30px;background:#f5f5f5;text-align:center">
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:20px">
+        <button type="button" class="inv-btn inv-mode" data-mode="rebu" onclick="invSetMode('rebu')">REBU</button>
+        <button type="button" class="inv-btn inv-mode" data-mode="normal" onclick="invSetMode('normal')">Normal</button>
+        <button type="button" class="inv-btn inv-mode" data-mode="rect" onclick="invSetMode('rect')">Rectificativa</button>
+      </div>
+      <div id="inv-rect-fields" style="display:none;max-width:320px;margin:0 auto 16px;text-align:left;font-size:12px;color:#555">
+        <label>Factura que rectificas<input id="inv_orig_num" style="width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin:3px 0 8px;color:#222;background:#fff"></label>
+        <label>Fecha de esa factura<input type="date" id="inv_orig_fecha" style="width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin:3px 0 8px;color:#222;background:#fff"></label>
+        <label>Régimen de esa factura<select id="inv_orig_regimen" style="width:100%;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin:3px 0 8px;color:#222;background:#fff"><option value="rebu">REBU</option><option value="normal">Normal</option></select></label>
+        <label>Motivo<input id="inv_motivo" style="width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin-top:3px;color:#222;background:#fff"></label>
+      </div>
       <div style="font-size:13px;color:#555;margin-bottom:14px">Número de factura</div>
       <input id="inv_num_quick" style="width:200px;text-align:center;font-size:18px;font-weight:700;border:1px solid #ccc;border-radius:8px;padding:10px;color:#222" />
       <div style="margin-top:20px">
@@ -1984,6 +1995,43 @@ function tkrNextInvoiceNum(year) {
   return Math.max(max, parseInt(localStorage.getItem('tkr_inv_num')||'0')) + 1;
 }
 
+let invMode = 'rebu';
+function invLoad(key) { try { return JSON.parse(localStorage.getItem(key)||'{}'); } catch(e) { return {}; } }
+function invHoy() { const d = new Date(); return new Date(d - d.getTimezoneOffset()*60000).toISOString().split('T')[0]; }
+function invSaleDate() {
+  const d = currentInvoiceOrder.saleDate || currentInvoiceOrder.createdAt;
+  return d ? d.split('T')[0] : invHoy();
+}
+// Número propuesto: el ya guardado para esta venta o el siguiente de su serie
+function invProposedNum(mode) {
+  const id = String(currentInvoiceOrder.id), year = new Date().getFullYear();
+  if (mode === 'rect') {
+    const rects = invLoad('tkr_rects');
+    if (rects[id]) return rects[id];
+    let max = 0;
+    Object.values(rects).forEach(v => {
+      const m = String(v).match(/R-(\d{4})-(\d+)/);
+      if (m && parseInt(m[1]) === year) max = Math.max(max, parseInt(m[2]));
+    });
+    return `R-${year}-${String(max+1).padStart(3,'0')}`;
+  }
+  return tkrGetInvoices()[id] || `${year}-${String(tkrNextInvoiceNum(year)).padStart(3,'0')}`;
+}
+function invSetMode(mode) {
+  invMode = mode;
+  document.querySelectorAll('.inv-mode').forEach(b => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('inv-btn-primary', on);
+    b.classList.toggle('inv-btn-outline', !on);
+    b.setAttribute('aria-pressed', on);
+  });
+  document.getElementById('inv-rect-fields').style.display = mode === 'rect' ? 'block' : 'none';
+  const num = invProposedNum(mode);
+  document.getElementById('inv_num').value = num;
+  document.getElementById('inv_num_quick').value = num;
+  document.getElementById('inv_fecha').value = mode === 'rect' ? invHoy() : invSaleDate();
+}
+
 function openInvoice(orderId) {
   if (!D) return;
   const order = D.orders.find(o => String(o.id) === String(orderId));
@@ -2047,12 +2095,21 @@ function openInvoice(orderId) {
   document.getElementById('inv-form').style.display = 'none';
   document.getElementById('inv-preview').style.display = 'none';
   document.getElementById('inv-quickstep').style.display = 'block';
-  document.getElementById('inv_num_quick').value = document.getElementById('inv_num').value;
+  const id = String(order.id);
+  document.getElementById('inv_orig_num').value = tkrGetInvoices()[id] || '';
+  document.getElementById('inv_orig_fecha').value = invSaleDate();
+  document.getElementById('inv_orig_regimen').value = invLoad('tkr_inv_types')[id] || 'rebu';
+  document.getElementById('inv_motivo').value = 'Devolución del artículo';
+  invSetMode('rebu');
   document.getElementById('invoiceModal').style.display = 'block';
 }
 
 function invQuickConfirm() {
   document.getElementById('inv_num').value = document.getElementById('inv_num_quick').value;
+  if (invMode === 'rect' && !document.getElementById('inv_orig_num').value.trim()) {
+    alert('Escribe el número de la factura que rectificas.');
+    return;
+  }
   document.getElementById('inv-quickstep').style.display = 'none';
   invGenerar();
 }
@@ -2102,12 +2159,19 @@ function invGenerar() {
   const cDir = document.getElementById('inv_c_dir').value;
   const cCp = document.getElementById('inv_c_cp').value;
 
+  const esRect = invMode === 'rect';
+  const regimen = esRect ? document.getElementById('inv_orig_regimen').value : invMode;
+  const signo = esRect ? -1 : 1;
+  const origNum = document.getElementById('inv_orig_num').value;
+  const origFecha = invFmtFecha(document.getElementById('inv_orig_fecha').value);
+  const motivo = document.getElementById('inv_motivo').value;
+
   let filas = '', total = 0;
   document.querySelectorAll('#inv_articulos .inv-art-row').forEach(row => {
     const inputs = row.querySelectorAll('input');
     const desc = inputs[0].value || '—';
     const qty = parseFloat(inputs[1].value)||1;
-    const precio = parseFloat(inputs[2].value)||0;
+    const precio = signo * (parseFloat(inputs[2].value)||0);
     const sub = qty * precio;
     total += sub;
     filas += `<tr><td>${desc}</td><td style="text-align:right">${qty}</td><td style="text-align:right">${precio.toFixed(2)} €</td><td style="text-align:right">${sub.toFixed(2)} €</td></tr>`;
@@ -2120,7 +2184,7 @@ function invGenerar() {
         <div style="font-size:11px;color:#555;margin-top:4px">${eN} · NIF: ${eNif}<br>${eDir}<br>${eCp}</div>
       </div>
       <div style="text-align:right;font-size:11px;color:#555">
-        <strong style="font-size:16px;color:#222;display:block;margin-bottom:2px">FACTURA</strong>
+        <strong style="font-size:16px;color:#222;display:block;margin-bottom:2px">${esRect?'FACTURA RECTIFICATIVA':'FACTURA'}</strong>
         Nº ${fNum}<br>Fecha: ${fFecha}
       </div>
     </div>
@@ -2138,6 +2202,7 @@ function invGenerar() {
         ${cCp?`<p>${cCp}</p>`:''}
       </div>
     </div>
+    ${esRect?`<p style="font-size:11px;margin-bottom:16px">Rectifica la factura nº <strong>${origNum}</strong> de fecha ${origFecha}. Motivo: ${motivo}.</p>`:''}
     <table style="width:100%;border-collapse:collapse;margin-bottom:16px">
       <thead><tr style="border-bottom:1px solid #ccc">
         <th style="font-size:10px;color:#666;text-transform:uppercase;padding:6px 4px;text-align:left">Descripción</th>
@@ -2149,28 +2214,35 @@ function invGenerar() {
     </table>
     <div style="display:flex;justify-content:flex-end;margin-bottom:20px">
       <table style="font-size:12px">
-        <tr><td style="color:#666;padding:3px 0 3px 20px">Base imponible (REBU)</td><td style="text-align:right;padding:3px 0 3px 20px">${total.toFixed(2)} €</td></tr>
-        <tr><td style="color:#666;padding:3px 0 3px 20px">IVA</td><td style="text-align:right;padding:3px 0 3px 20px">No desglosado (REBU)</td></tr>
+        <tr><td style="color:#666;padding:3px 0 3px 20px">${regimen==='rebu'?'Base imponible (REBU)':'Base imponible'}</td><td style="text-align:right;padding:3px 0 3px 20px">${(regimen==='rebu'?total:Math.round(total/1.21*100)/100).toFixed(2)} €</td></tr>
+        <tr><td style="color:#666;padding:3px 0 3px 20px">${regimen==='rebu'?'IVA':'IVA 21 %'}</td><td style="text-align:right;padding:3px 0 3px 20px">${regimen==='rebu'?'No desglosado (REBU)':(total-Math.round(total/1.21*100)/100).toFixed(2)+' €'}</td></tr>
         <tr style="border-top:1px solid #222"><td style="font-size:14px;font-weight:700;padding:6px 0 3px 20px">TOTAL</td><td style="font-size:14px;font-weight:700;text-align:right;padding:6px 0 3px 20px">${total.toFixed(2)} €</td></tr>
       </table>
     </div>
-    <div style="font-size:10px;color:#555;border:1px solid #ccc;border-radius:4px;padding:8px 12px;line-height:1.5">
+    ${regimen==='rebu'?`<div style="font-size:10px;color:#555;border:1px solid #ccc;border-radius:4px;padding:8px 12px;line-height:1.5">
       <strong style="color:#222">Régimen especial:</strong> Operación acogida al Régimen Especial de los Bienes Usados (REBU), conforme al artículo 135 y siguientes de la Ley 37/1992, de 28 de diciembre, del Impuesto sobre el Valor Añadido. El IVA de esta operación no es deducible por el destinatario.
-    </div>
+    </div>`:''}
     <div style="margin-top:20px;font-size:10px;color:#888;border-top:1px solid #eee;padding-top:10px">Documento emitido conforme a la legislación española vigente en materia de facturación (RD 1619/2012).</div>
   `;
 
   document.getElementById('inv-form').style.display = 'none';
   document.getElementById('inv-preview').style.display = 'block';
 
-  // Save invoice number
+  // Guardar numeración (las rectificativas van en serie aparte y no pisan la original)
   if (currentInvoiceOrder) {
-    const invs = tkrGetInvoices();
-    invs[String(currentInvoiceOrder.id)] = fNum;
-    localStorage.setItem('tkr_invoices', JSON.stringify(invs));
+    const id = String(currentInvoiceOrder.id);
+    const key = esRect ? 'tkr_rects' : 'tkr_invoices';
+    const store = invLoad(key);
+    store[id] = fNum;
+    localStorage.setItem(key, JSON.stringify(store));
+    if (!esRect) {
+      const types = invLoad('tkr_inv_types');
+      types[id] = invMode;
+      localStorage.setItem('tkr_inv_types', JSON.stringify(types));
+    }
   }
   const m = String(fNum).match(/(\d+)$/);
-  if (m) localStorage.setItem('tkr_inv_num', String(parseInt(m[1])));
+  if (m && !esRect) localStorage.setItem('tkr_inv_num', String(Math.max(parseInt(m[1]), parseInt(localStorage.getItem('tkr_inv_num')||'0'))));
 }
 
 function invVolver() {
