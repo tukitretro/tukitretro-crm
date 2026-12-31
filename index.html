@@ -796,6 +796,21 @@ function renderArticulosGrid(items){
 
 // ---- Exportar a eBay ----
 const EBAY_BRIDGE_URL = 'https://tukitretro-ebay-bridge.tukitretro.workers.dev';
+// Llamadas al Worker con la clave privada (se guarda solo en este navegador)
+let ebayKeyAsked = false;
+async function ebayFetch(url, opts = {}) {
+  const call = () => {
+    const key = localStorage.getItem('tkr_bridge_key');
+    return fetch(url, key ? { ...opts, headers: { ...(opts.headers||{}), 'X-TKR-Key': key } } : opts);
+  };
+  let res = await call();
+  if (res.status === 401 && !ebayKeyAsked) {
+    ebayKeyAsked = true;
+    const key = prompt('Clave del puente de eBay (TKR_KEY):');
+    if (key) { localStorage.setItem('tkr_bridge_key', key.trim()); ebayKeyAsked = false; res = await call(); }
+  }
+  return res;
+}
 const GH_HEADERS = { 'Accept': 'application/vnd.github.raw+json' };
 
 function getArticuloId(i){
@@ -1082,7 +1097,7 @@ async function loadEbayAspects(modal, categoryId){
   });
 
   try{
-    const res = await fetch(EBAY_BRIDGE_URL+'/aspects?categoryId='+encodeURIComponent(categoryId));
+    const res = await ebayFetch(EBAY_BRIDGE_URL+'/aspects?categoryId='+encodeURIComponent(categoryId));
     const data = await res.json();
     if(!data.success) throw new Error(data.message || JSON.stringify(data));
     Object.entries(fieldMap).forEach(([id, aspectNames])=>{
@@ -1096,7 +1111,7 @@ async function loadEbayAspects(modal, categoryId){
 }
 
 async function sendEbayExport(payload){
-  const res = await fetch(EBAY_BRIDGE_URL+'/export', {
+  const res = await ebayFetch(EBAY_BRIDGE_URL+'/export', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify(payload)
@@ -1693,7 +1708,7 @@ async function syncEbaySales(){
 
 async function syncEbayOrders(){
   try{
-    const res = await fetch(EBAY_BRIDGE_URL+'/sales?days=90');
+    const res = await ebayFetch(EBAY_BRIDGE_URL+'/sales?days=90');
     if(!res.ok) return;
     const data = await res.json();
     if(!data.success || !Array.isArray(data.orders)) return;
@@ -1743,7 +1758,7 @@ async function syncEbayOrders(){
 
 async function syncEbayActiveTitles(){
   try{
-    const res2 = await fetch(EBAY_BRIDGE_URL+'/active-titles');
+    const res2 = await ebayFetch(EBAY_BRIDGE_URL+'/active-titles');
     if(!res2.ok) return;
     const data2 = await res2.json();
     if(!data2.success || !data2.titleCounts) return;
@@ -1880,6 +1895,7 @@ loadData();
         <label>Factura que rectificas<input id="inv_orig_num" style="width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin:3px 0 8px;color:#222;background:#fff"></label>
         <label>Fecha de esa factura<input type="date" id="inv_orig_fecha" style="width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin:3px 0 8px;color:#222;background:#fff"></label>
         <label>Régimen de esa factura<select id="inv_orig_regimen" style="width:100%;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin:3px 0 8px;color:#222;background:#fff"><option value="rebu">REBU</option><option value="normal">Normal</option></select></label>
+        <label>Importe de esa factura (€, en positivo)<input type="number" step="0.01" min="0" id="inv_orig_importe" style="width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin:3px 0 8px;color:#222;background:#fff"></label>
         <label>Motivo<input id="inv_motivo" style="width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:5px;padding:7px 10px;margin-top:3px;color:#222;background:#fff"></label>
       </div>
       <div style="font-size:13px;color:#555;margin-bottom:14px">Número de factura</div>
@@ -2100,6 +2116,8 @@ function openInvoice(orderId) {
   document.getElementById('inv_orig_fecha').value = invSaleDate();
   document.getElementById('inv_orig_regimen').value = invLoad('tkr_inv_types')[id] || 'rebu';
   document.getElementById('inv_motivo').value = 'Devolución del artículo';
+  const importe = parseFloat(document.getElementById('inv_total').textContent.replace(',','.')) || 0;
+  document.getElementById('inv_orig_importe').value = importe ? importe.toFixed(2) : '';
   invSetMode('rebu');
   document.getElementById('invoiceModal').style.display = 'block';
 }
@@ -2109,6 +2127,20 @@ function invQuickConfirm() {
   if (invMode === 'rect' && !document.getElementById('inv_orig_num').value.trim()) {
     alert('Escribe el número de la factura que rectificas.');
     return;
+  }
+  if (invMode === 'rect') {
+    const imp = Math.abs(parseFloat(document.getElementById('inv_orig_importe').value) || 0);
+    if (!imp) { alert('Escribe el importe de la factura que rectificas.'); return; }
+    const actual = parseFloat(document.getElementById('inv_total').textContent.replace(',','.')) || 0;
+    if (Math.abs(actual - imp) > 0.005) {
+      // La venta no conserva el precio (p. ej. devuelta): una sola línea con el importe indicado
+      const rows = document.querySelectorAll('#inv_articulos .inv-art-row');
+      rows.forEach((r,i) => { if (i>0) r.remove(); });
+      const inputs = rows[0].querySelectorAll('input');
+      inputs[1].value = '1';
+      inputs[2].value = imp.toFixed(2);
+      invCalcTotal();
+    }
   }
   document.getElementById('inv-quickstep').style.display = 'none';
   invGenerar();
@@ -2161,7 +2193,7 @@ function invGenerar() {
 
   const esRect = invMode === 'rect';
   const regimen = esRect ? document.getElementById('inv_orig_regimen').value : invMode;
-  const signo = esRect ? -1 : 1;
+  
   const origNum = document.getElementById('inv_orig_num').value;
   const origFecha = invFmtFecha(document.getElementById('inv_orig_fecha').value);
   const motivo = document.getElementById('inv_motivo').value;
@@ -2171,7 +2203,8 @@ function invGenerar() {
     const inputs = row.querySelectorAll('input');
     const desc = inputs[0].value || '—';
     const qty = parseFloat(inputs[1].value)||1;
-    const precio = signo * (parseFloat(inputs[2].value)||0);
+    const valor = parseFloat(inputs[2].value)||0;
+    const precio = esRect ? -Math.abs(valor) : valor;
     const sub = qty * precio;
     total += sub;
     filas += `<tr><td>${desc}</td><td style="text-align:right">${qty}</td><td style="text-align:right">${precio.toFixed(2)} €</td><td style="text-align:right">${sub.toFixed(2)} €</td></tr>`;
