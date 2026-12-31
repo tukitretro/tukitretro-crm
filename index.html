@@ -243,7 +243,6 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 
       <!-- VENTAS -->
       <div class="page" id="page-ventas">
-        <button type="button" onclick="addOldEbaySale()" style="margin-bottom:12px;padding:7px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg2);color:var(--text);cursor:pointer">+ Venta antigua de eBay</button>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <span style="font-size:16px;font-weight:600">Historial de ventas</span>
           <span style="font-size:12px;color:var(--muted)" id="ventasCount">0 ventas</span>
@@ -1720,7 +1719,7 @@ async function syncEbaySales(){
 
 async function syncEbayOrders(){
   try{
-    const res = await ebayFetch(EBAY_BRIDGE_URL+'/sales?days=90');
+    const res = await ebayFetch(EBAY_BRIDGE_URL+'/sales?days=729');
     if(!res.ok) return;
     const data = await res.json();
     if(!data.success || !Array.isArray(data.orders)) return;
@@ -2062,26 +2061,6 @@ function invSetMode(mode) {
   document.getElementById('inv_num').value = num;
   document.getElementById('inv_num_quick').value = num;
   document.getElementById('inv_fecha').value = mode === 'rect' ? invHoy() : invSaleDate();
-}
-
-function addOldEbaySale() {
-  if (!D) return;
-  const title = prompt('Título del artículo:');
-  if (!title) return;
-  const date = prompt('Fecha de la venta (AAAA-MM-DD):');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date||'') || isNaN(Date.parse(date))) { alert('Fecha no válida.'); return; }
-  const price = parseFloat((prompt('Precio de venta en € (con envío incluido):')||'').replace(',','.'));
-  if (!(price > 0)) { alert('Precio no válido.'); return; }
-  const buyer = prompt('Comprador (usuario o nombre):') || '—';
-  const returned = confirm('¿Se devolvió o canceló? Aceptar = sí, Cancelar = no');
-  D.orders.push({
-    id: 'ebay-manual-' + Date.now(), title, price, shippingCost: 0, platform: 'ebay',
-    status: returned ? 'Cancelado' : 'Completado', isCancelled: returned,
-    createdAt: date + 'T12:00:00.000Z', saleDate: date + 'T12:00:00.000Z',
-    buyerLogin: buyer, buyerCountryCode: '—', invoiceData: null, sku: '', photo: '', photos: []
-  });
-  localStorage.setItem('tkr_data', JSON.stringify(D));
-  renderAll(D);
 }
 
 function openInvoice(orderId) {
