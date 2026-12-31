@@ -799,15 +799,26 @@ const EBAY_BRIDGE_URL = 'https://tukitretro-ebay-bridge.tukitretro.workers.dev';
 // Llamadas al Worker con la clave privada (se guarda solo en este navegador)
 let ebayKeyAsked = false;
 async function ebayFetch(url, opts = {}) {
+  let sent = '';
   const call = () => {
-    const key = localStorage.getItem('tkr_bridge_key');
-    return fetch(url, key ? { ...opts, headers: { ...(opts.headers||{}), 'X-TKR-Key': key } } : opts);
+    sent = localStorage.getItem('tkr_bridge_key') || '';
+    return fetch(url, sent ? { ...opts, headers: { ...(opts.headers||{}), 'X-TKR-Key': sent } } : opts);
   };
   let res = await call();
-  if (res.status === 401 && !ebayKeyAsked) {
+  if (res.status !== 401) return res;
+  // Otra llamada ya ha guardado una clave mientras esta esperaba: reintentar sin preguntar
+  if ((localStorage.getItem('tkr_bridge_key') || '') !== sent) return call();
+  if (!ebayKeyAsked) {
     ebayKeyAsked = true;
     const key = prompt('Clave del puente de eBay (TKR_KEY):');
-    if (key) { localStorage.setItem('tkr_bridge_key', key.trim()); ebayKeyAsked = false; res = await call(); }
+    if (key) {
+      localStorage.setItem('tkr_bridge_key', key.trim());
+      res = await call();
+      if (res.status === 401) {
+        localStorage.removeItem('tkr_bridge_key');
+        alert('La clave del puente de eBay no es correcta. Recarga la página para volver a escribirla.');
+      }
+    }
   }
   return res;
 }
